@@ -27,6 +27,7 @@
 #include <dswifi9.h>
 #include <fat.h>
 
+#include <pthread.h>
 #include <netinet/in.h>
 
 #include <cstring>
@@ -49,13 +50,18 @@ bool s_backBuffer = false;
 bool s_backlight = true;
 }
 
+const char* status_string = "";
+struct in_addr ip, gateway, mask, dns1, dns2;
+
 bool platform::networkVisible ()
 {
-	switch (Wifi_AssocStatus ())
+	int status = Wifi_AssocStatus ();
+	status_string = ASSOCSTATUS_STRINGS[status];
+
+	switch (status)
 	{
 	case ASSOCSTATUS_DISCONNECTED:
 		s_addr.s_addr = 0;
-		Wifi_AutoConnect ();
 		break;
 
 	case ASSOCSTATUS_SEARCHING:
@@ -66,7 +72,7 @@ bool platform::networkVisible ()
 
 	case ASSOCSTATUS_ASSOCIATED:
 		if (!s_addr.s_addr)
-			s_addr = Wifi_GetIPInfo (nullptr, nullptr, nullptr, nullptr);
+			s_addr = Wifi_GetIPInfo (&gateway, &mask, &dns1, &dns2);
 		return true;
 	}
 
@@ -77,7 +83,7 @@ bool platform::networkAddress (SockAddr &addr_)
 {
 	sockaddr_in addr;
 	addr.sin_family = AF_INET;
-	addr.sin_addr   = Wifi_GetIPInfo (nullptr, nullptr, nullptr, nullptr);
+	addr.sin_addr   = Wifi_GetIPInfo (&gateway, &mask, &dns1, &dns2);
 
 	addr_ = addr;
 	return true;
@@ -85,7 +91,15 @@ bool platform::networkAddress (SockAddr &addr_)
 
 bool platform::init ()
 {
-	fatInitDefault ();
+	if (!fatInitDefault ())
+	{
+		consoleDemoInit();
+		printf("Failed to initialize FAT!\n");
+		perror("fatInitDefault");
+		while (1)
+			swiWaitForVBlank();
+	}
+
 	defaultExceptionHandler ();
 
 	// turn off unused arm7 hardware
@@ -115,17 +129,32 @@ bool platform::init ()
 	consoleDebugInit (DebugDevice_NOCASH);
 	std::setvbuf (stderr, nullptr, _IONBF, 0);
 
-	Wifi_InitDefault (INIT_ONLY);
+	Wifi_InitDefault (INIT_ONLY | WIFI_ATTEMPT_DSI_MODE );
+	for(int i = 0; i < 30; ++i)
+		cothread_yield_irq(IRQ_VBLANK);
+	Wifi_EnableWifi();
+	for(int i = 0; i < 30; ++i)
+		cothread_yield_irq(IRQ_VBLANK);
 	Wifi_AutoConnect ();
+	for(int i = 0; i < 30; ++i)
+		cothread_yield_irq(IRQ_VBLANK);
 
 	return true;
 }
 
+std::string const &platform::hostname ()
+{
+	static std::string const hostname_ds = "nds-ftpd";
+	static std::string const hostname_dsi = "ndsi-ftpd";
+
+	if (isDSiMode())
+		return hostname_dsi;
+	else
+		return hostname_ds;
+}
+
 bool platform::loop ()
 {
-	if (!pmMainLoop ())
-		return false;
-
 	scanKeys ();
 
 	// check if the user wants to exit
@@ -150,7 +179,7 @@ void platform::render ()
 	g_logConsole.fontBgMap     = g_statusConsole.fontBgMap;
 	g_sessionConsole.fontBgMap = bgGetMapPtr (g_sessionConsole.bgId);
 
-	swiWaitForVBlank ();
+	cothread_yield_irq(IRQ_VBLANK);
 
 	// point maps to back buffer to draw on next frame
 	bgInit (0, BgType_Text4bpp, BgSize_T_256x256, 4 + s_backBuffer, 0);
@@ -170,4 +199,96 @@ void platform::render ()
 void platform::exit ()
 {
 	powerOn (POWER_LCD);
+}
+
+///////////////////////////////////////////////////////////////////////////
+/// \brief Platform thread pimpl
+class platform::Thread::privateData_t
+{
+public:
+	privateData_t ()
+	{
+	}
+
+	/// \brief Parameterized constructor
+	/// \param func_ Thread entry point
+	privateData_t (std::function<void ()> &&func_) : thread (-1), func (std::move (func_))
+	{
+		pthread_create(&thread, NULL, (void* (*)(void *))(uintptr_t)&privateData_t::threadFunc, this);
+	}
+
+	/// \brief Underlying thread entry point
+	/// \param arg_ Thread pimpl object
+	static void threadFunc (void *const arg_)
+	{
+		// call passed-in entry point
+		auto const t = static_cast<privateData_t *> (arg_);
+		t->func ();
+	}
+
+	/// \brief Underlying thread
+	pthread_t thread = -1;
+	/// \brief Thread entry point
+	std::function<void ()> func;
+};
+
+///////////////////////////////////////////////////////////////////////////
+platform::Thread::~Thread () = default;
+
+platform::Thread::Thread () : m_d (new privateData_t ())
+{
+}
+
+platform::Thread::Thread (std::function<void ()> &&func_)
+    : m_d (new privateData_t (std::move (func_)))
+{
+}
+
+platform::Thread::Thread (Thread &&that_) : m_d (new privateData_t ())
+{
+	std::swap (m_d, that_.m_d);
+}
+
+platform::Thread &platform::Thread::operator= (Thread &&that_)
+{
+	std::swap (m_d, that_.m_d);
+	return *this;
+}
+
+void platform::Thread::join ()
+{
+	pthread_join(m_d->thread, NULL);
+}
+
+void platform::Thread::sleep (std::chrono::milliseconds const timeout_)
+{
+	usleep(timeout_.count() * 1000);
+}
+
+///////////////////////////////////////////////////////////////////////////
+
+/// \brief Platform mutex pimpl
+class platform::Mutex::privateData_t
+{
+public:
+	/// \brief Underlying mutex
+	pthread_mutex_t mutex;
+};
+
+///////////////////////////////////////////////////////////////////////////
+platform::Mutex::~Mutex () = default;
+
+platform::Mutex::Mutex () : m_d (new privateData_t ())
+{
+	pthread_mutex_init(&m_d->mutex, NULL);
+}
+
+void platform::Mutex::lock ()
+{
+	pthread_mutex_lock(&m_d->mutex);
+}
+
+void platform::Mutex::unlock ()
+{
+	pthread_mutex_unlock(&m_d->mutex);
 }

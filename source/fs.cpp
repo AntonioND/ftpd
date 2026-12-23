@@ -40,7 +40,7 @@
 #include <type_traits>
 #include <utility>
 
-#if defined(__NDS__) || defined(__3DS__) || defined(__SWITCH__)
+#if defined(__3DS__) || defined(__SWITCH__)
 #define getline __getline
 #endif
 
@@ -152,7 +152,11 @@ void fs::File::close ()
 
 int fs::File::seek (std::int64_t const pos_, int const origin_)
 {
+#ifdef __NDS__
+	static_assert (sizeof (off_t) == 4);
+#else
 	static_assert (sizeof (off_t) == 8);
+#endif
 	return ::fseeko (m_fp.get (), pos_, origin_);
 }
 

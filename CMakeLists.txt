@@ -45,7 +45,7 @@ target_include_directories(${FTPD_TARGET} PRIVATE ${gsl_SOURCE_DIR}/include)
 
 target_link_libraries(${FTPD_TARGET} PRIVATE ZLIB::ZLIB)
 
-if(NINTENDO_SWITCH OR NINTENDO_3DS OR NINTENDO_DS)
+if(NINTENDO_SWITCH OR NINTENDO_3DS)
 	dkp_target_generate_symbol_list(${FTPD_TARGET})
 endif()
 
@@ -90,6 +90,7 @@ target_sources(${FTPD_TARGET} PRIVATE
 	include/ftpSession.h
 	include/ioBuffer.h
 	include/log.h
+	include/mdns.h
 	include/platform.h
 	include/sockAddr.h
 	include/socket.h
@@ -100,16 +101,10 @@ target_sources(${FTPD_TARGET} PRIVATE
 	source/ioBuffer.cpp
 	source/log.cpp
 	source/main.cpp
+	source/mdns.cpp
 	source/sockAddr.cpp
 	source/socket.cpp
 )
-
-if(NOT NINTENDO_DS)
-	target_sources(${FTPD_TARGET} PRIVATE
-		source/mdns.cpp
-		include/mdns.h
-	)
-endif()
 
 if(NOT FTPD_CLASSIC AND NOT NINTENDO_DS)
 	target_include_directories(${FTPD_TARGET} PRIVATE ${imgui_SOURCE_DIR})
@@ -324,9 +319,9 @@ elseif(NINTENDO_3DS)
 		ROMFS ${PROJECT_NAME}_romfs
 	)
 elseif(NINTENDO_DS)
+	include_directories("${BLOCKSDS}/libs/dswifi/include")
 	target_link_libraries(${FTPD_TARGET} PRIVATE
-		dswifi9
-		fat
+		"${BLOCKSDS}/libs/dswifi/lib/libdswifi9.a"
 	)
 
 	target_sources(${FTPD_TARGET} PRIVATE
@@ -338,6 +333,7 @@ elseif(NINTENDO_DS)
 		SUBTITLE1 "v${PROJECT_VERSION}${FTPD_PATCH}"
 		SUBTITLE2 "(c) 2026 mtheall"
 		ICON nds/icon.bmp
+		ARM7 "${BLOCKSDS}/sys/arm7/main_core/arm7_dswifi.elf"
 	)
 else()
 	find_package(PkgConfig REQUIRED)
