@@ -76,9 +76,13 @@ if(FTPD_CLASSIC OR NINTENDO_DS)
 	target_compile_definitions(${FTPD_TARGET} PRIVATE CLASSIC)
 endif()
 
-if(NINTENDO_SWITCH OR NINTENDO_3DS OR NINTENDO_DS)
+if(NINTENDO_SWITCH OR NINTENDO_3DS)
 	target_compile_definitions(${FTPD_TARGET} PRIVATE
 		NO_IPV6
+		FTPDCONFIG="/config/${PROJECT_NAME}/${PROJECT_NAME}.cfg"
+	)
+elseif(NINTENDO_DS)
+	target_compile_definitions(${FTPD_TARGET} PRIVATE
 		FTPDCONFIG="/config/${PROJECT_NAME}/${PROJECT_NAME}.cfg"
 	)
 endif()
